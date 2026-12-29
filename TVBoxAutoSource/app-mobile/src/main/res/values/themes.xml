@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.TVBoxAuto" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-        <item name="colorPrimary">#FF6200EE</item>
-        <item name="colorSecondary">#FF03DAC5</item>
-        <item name="android:statusBarColor">#FF6200EE</item>
-    </style>
-</resources>

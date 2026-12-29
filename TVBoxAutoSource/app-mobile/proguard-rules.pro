@@ -1,2 +1,0 @@
--keep class kotlinx.serialization.** { *; }
--keep class com.tvbox.autosource.core.** { *; }
