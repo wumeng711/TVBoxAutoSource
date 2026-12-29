@@ -1,26 +1,5 @@
-// 顶层构建文件：统一声明插件版本与仓库
-// 插件版本在此集中管理，子模块只 apply 不写版本号
-buildscript {
-    repositories {
-        google()
-        mavenCentral()
-        maven("https://jitpack.io")
-    }
-    dependencies {
-        // Android Gradle Plugin 7.4.2 兼容 Gradle 7.5 + JDK 11
-        classpath("com.android.tools.build:gradle:7.4.2")
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.22")
-    }
-}
-
-allprojects {
-    repositories {
-        google()
-        mavenCentral()
-        maven("https://jitpack.io")
-    }
-}
-
+// 顶层构建文件：插件版本已在 settings.gradle.kts 的 plugins{} 中集中声明
+// 此处只放全局配置，禁止再写 buildscript classpath（会与 plugins{} 冲突）
 tasks.register("clean", Delete::class) {
     delete(rootProject.buildDir)
 }
