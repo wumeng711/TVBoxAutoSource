@@ -60,18 +60,20 @@ class TvMainActivity : androidx.fragment.app.FragmentActivity() {
         private fun runForeground() {
             val ctx = requireContext()
             val statusAction = findActionById(ACTION_STATUS)
+            fun setStatus(text: String) {
+                statusAction.description = text
+                val pos = guidedActions.indexOf(statusAction)
+                if (pos >= 0) notifyActionChanged(pos)
+            }
             CoroutineScope(Dispatchers.Main).launch {
-                statusAction?.description = "搜寻中…"
-                notifyActionChanged(statusAction)
+                setStatus("搜寻中…")
                 val msg = TvSearchEngineHolder.run(ctx, onlyYear) { p ->
                     CoroutineScope(Dispatchers.Main).launch {
-                        statusAction?.description = "${p.stage}: ${p.message}"
-                        notifyActionChanged(statusAction)
+                        setStatus("${p.stage}: ${p.message}")
                     }
                 }
-                statusAction?.description = msg ?: "搜寻失败"
-                notifyActionChanged(statusAction)
-                Toast.makeText(ctx, statusAction?.description, Toast.LENGTH_LONG).show()
+                setStatus(msg ?: "搜寻失败")
+                Toast.makeText(ctx, msg ?: "搜寻失败", Toast.LENGTH_LONG).show()
             }
         }
 
