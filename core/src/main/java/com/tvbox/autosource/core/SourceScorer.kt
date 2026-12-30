@@ -4,98 +4,44 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 对“有效”接口打分并排序，用于从大量有效源里择优保留 10 个。
+ * 源打分：把"能不能用、有多少片、快不快"折算成 0~100 分，用于排序与推荐最优源。
  *
- * 评分维度（总分约 0~100）：
- *  - 延迟 latency：越低越高分（0~40 分）
- *  - 内容丰富度 siteCount/channelCount：越多越高分（0~35 分）
- *  - 协议：https 加分（+5）
- *  - 交叉验证：被多个种子同时收录加分（+0~15）
- *  - 命名完整度：有 name 小幅加分（+5）
+ * 权重：站点数 55 + 延迟 30 + 类型 15
+ *  - 站点数决定"能看多少东西"，是最关键的体验指标
+ *  - 延迟决定"打开快不快"
+ *  - 多仓/直播这类整仓源略有加成
  */
-class SourceScorer {
+object SourceScorer {
 
-    fun score(list: List<ValidatedSource>): List<ValidatedSource> {
-        // 统计同一 url 被多少不同种子收录（交叉验证）
-        val seedCrossCount = list.groupingBy { it.url.normalize() }
-            .eachCount()
+    const val MAX_SITES_FULL = 100
 
-        return list.map { s ->
-            val latencyScore = scoreLatency(s.latencyMs)
-            val richScore = scoreRichness(s)
-            val httpsBonus = if (s.url.startsWith("https://", true)) 5.0 else 0.0
-            val crossBonus = min(15.0, (seedCrossCount[s.url.normalize()] ?: 1) * 5.0)
-            val nameBonus = if (s.name.isNotBlank()) 5.0 else 0.0
-            val total = latencyScore + richScore + httpsBonus + crossBonus + nameBonus
-            s.copy(score = round2(total))
-        }.sortedWith(
-            compareByDescending<ValidatedSource> { it.score }
-                .thenBy { it.latencyMs }
-        )
-    }
-
-    private fun scoreLatency(ms: Long): Double = when {
-        ms < 0 -> 0.0
-        ms < 300 -> 40.0
-        ms < 600 -> 34.0
-        ms < 1000 -> 26.0
-        ms < 2000 -> 16.0
-        ms < 3500 -> 8.0
-        else -> 2.0
-    }
-
-    private fun scoreRichness(s: ValidatedSource): Double {
-        val n = if (s.type == SourceType.LIVE) s.channelCount else s.siteCount
-        return when {
-            n >= 100 -> 35.0
-            n >= 50 -> 30.0
-            n >= 20 -> 24.0
-            n >= 10 -> 18.0
-            n >= 3 -> 12.0
-            n >= 1 -> 8.0
-            else -> 3.0 // 可达但没统计到内容
+    fun score(s: ValidatedSource): Double {
+        if (!s.valid) return 0.0
+        val sitePart = min(55.0, s.siteCount.toDouble() / MAX_SITES_FULL * 55.0)
+        val latencyPart = when {
+            s.latencyMs <= 0 -> 0.0
+            s.latencyMs < 300 -> 30.0
+            s.latencyMs < 800 -> 24.0
+            s.latencyMs < 1500 -> 16.0
+            s.latencyMs < 3000 -> 8.0
+            else -> 2.0
         }
-    }
-
-    private fun String.normalize(): String =
-        trim().trimEnd('/').lowercase()
-
-    private fun round2(d: Double): Double =
-        Math.round(d * 100) / 100.0
-
-    companion object {
-        /** 目标保留总数 */
-        const val KEEP_TOTAL = 10
-        /**
-         * 多仓与直播的配额：默认尽量各半，实际按有效数量动态分配。
-         * 逻辑：先各取最多5个，若某类不足5个，空缺由另一类补齐到10个。
-         */
-        fun allocate(valid: List<ValidatedSource>): Pair<List<ValidatedSource>, List<ValidatedSource>> {
-            val repos = valid.filter { it.type == SourceType.MULTI_REPO }
-            val lives = valid.filter { it.type == SourceType.LIVE }
-            val repoQuota = min(5, repos.size)
-            val liveQuota = min(5, lives.size)
-            var repoTake = repoQuota
-            var liveTake = liveQuota
-            val total = repoTake + liveTake
-            if (total < KEEP_TOTAL) {
-                val remain = KEEP_TOTAL - total
-                // 优先用另一类里更多的补齐
-                val repoCanMore = repos.size - repoTake
-                val liveCanMore = lives.size - liveTake
-                if (repoCanMore >= liveCanMore) {
-                    repoTake += min(remain, repoCanMore)
-                    val still = KEEP_TOTAL - (repoTake + liveTake)
-                    if (still > 0) liveTake += min(still, liveCanMore)
-                } else {
-                    liveTake += min(remain, liveCanMore)
-                    val still = KEEP_TOTAL - (repoTake + liveTake)
-                    if (still > 0) repoTake += min(still, repoCanMore)
-                }
-            }
-            return repos.take(repoTake) to lives.take(liveTake)
+        val typePart = when (s.type) {
+            SourceType.MULTI_REPO -> 15.0
+            SourceType.LIVE -> 10.0
+            SourceType.UNKNOWN -> 4.0
         }
-
-        fun maxOf(vararg xs: Int): Int = xs.maxOrNull() ?: 0
+        val total = sitePart + latencyPart + typePart
+        return max(0.0, min(100.0, total * 10) / 10.0)
     }
+
+    /** 排序：可用在前，分高在前，同分按延迟 */
+    fun sort(list: List<ValidatedSource>): List<ValidatedSource> =
+        list.sortedWith(compareByDescending<ValidatedSource> { it.valid }
+            .thenByDescending { it.score }
+            .thenBy { if (it.latencyMs < 0) Long.MAX_VALUE else it.latencyMs })
+
+    /** 推荐首选：第一个可用且站点数>0 的源；没有则取第一个可用源 */
+    fun best(list: List<ValidatedSource>): ValidatedSource? =
+        list.firstOrNull { it.valid && it.siteCount > 0 } ?: list.firstOrNull { it.valid }
 }

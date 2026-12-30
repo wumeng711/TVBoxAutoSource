@@ -31,20 +31,35 @@ jobs:
           ./gradlew --version
 
       - name: Build Debug APK
-        run: ./gradlew :app-mobile:assembleDebug :app-tv:assembleDebug --no-daemon --stacktrace --console=plain
+        run: ./gradlew :app-mobile:assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee build.log
 
-      - name: Rename APKs
+      - name: Print failure summary
+        if: failure()
+        run: |
+          echo "===== FAILURE SUMMARY ====="
+          grep -n -A 12 -i "what went wrong\|Could not\|^e: \|FAILED" build.log | head -150 || true
+
+      - name: Collect APK
+        if: success()
         run: |
           mkdir -p out
-          cp app-mobile/build/outputs/apk/debug/*.apk "out/TVBox-mobile.apk" || true
-          cp app-tv/build/outputs/apk/debug/*.apk "out/TVBox-tv.apk" || true
+          cp app-mobile/build/outputs/apk/debug/*.apk "out/盒子源助手.apk" || true
           ls -la out/
 
-      - name: Upload APKs
+      - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: TVBoxAutoSource-APK
+          name: build-logs
+          path: build.log
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: 盒子源助手-APK
           path: out/*.apk
           retention-days: 30
           if-no-files-found: warn

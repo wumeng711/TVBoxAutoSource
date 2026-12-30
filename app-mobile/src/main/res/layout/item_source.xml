@@ -3,7 +3,9 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:background="#11000000"
+    android:padding="10dp"
+    android:layout_marginBottom="6dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -25,6 +27,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textSize="12sp"
+            android:textStyle="bold"
             android:textColor="#FF6200EE" />
     </LinearLayout>
 
@@ -32,10 +35,10 @@
         android:id="@+id/tvUrl"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:textSize="12sp"
-        android:maxLines="1"
+        android:textSize="11sp"
+        android:maxLines="2"
         android:ellipsize="middle"
-        android:alpha="0.7" />
+        android:alpha="0.6" />
 
     <TextView
         android:id="@+id/tvMeta"
@@ -43,4 +46,28 @@
         android:layout_height="wrap_content"
         android:textSize="12sp"
         android:textColor="#FF2E7D32" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="6dp">
+
+        <Button
+            android:id="@+id/btnUse"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:minWidth="100dp"
+            android:textSize="13sp"
+            android:text="采用这个" />
+
+        <TextView
+            android:id="@+id/tvTip"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textSize="11sp"
+            android:alpha="0.5"
+            android:text="只在本地生效，随时可换回" />
+    </LinearLayout>
 </LinearLayout>

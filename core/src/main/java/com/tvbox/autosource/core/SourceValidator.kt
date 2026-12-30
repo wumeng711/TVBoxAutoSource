@@ -7,89 +7,56 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 /**
- * 接口可用性校验器
+ * 源实测校验器
  *
- * 约定：
- *  - 构造参数为 [HttpFetcher]，由 Android 层注入 OkHttp 实现（core 为纯 JVM 模块）
- *  - [validateAll] 的 onEach 为【无参】回调，每校验完一个就回调一次；
- *    计数由调用方自行维护，避免 lambda 形参个数与外层变量冲突
+ * 判定一个源"真能用"的三条硬标准（缺一不可）：
+ *  1. HTTP 能连通（2xx）
+ *  2. 返回内容是合法 JSON（TVBox 配置必须是 json）
+ *  3. 里面真的有站点：sites[] 至少 1 条，或 lives[] 至少 1 条
+ * 只连通但没站点的源，在 TVBox 里表现为"配置加载成功但一片空白"，必须算不可用。
  */
-class SourceValidator(
-    private val http: HttpFetcher
-) {
+class SourceValidator(private val http: HttpFetcher) {
 
-    /** 校验单个接口：连通性 + 类型识别 + 内容统计 */
-    suspend fun validateOne(candidate: CandidateSource): ValidatedSource {
-        val resp = http.get(candidate.url)
-        if (!resp.isSuccess) {
-            return ValidatedSource(
-                url = candidate.url,
-                name = candidate.name,
-                type = candidate.hintType,
-                valid = false,
-                latencyMs = resp.latencyMs,
-                failReason = resp.error ?: "HTTP ${resp.code}"
-            )
+    /** 单个源超时：源站普遍慢，给足 10s */
+    suspend fun validateOne(c: CandidateSource): ValidatedSource = try {
+        val r = http.get(c.url, 10000)
+        if (!r.isSuccess) {
+            bad(c, r.latencyMs, r.error ?: "HTTP ${r.code}")
+        } else {
+            val body = r.body!!
+            if (!looksJson(body)) {
+                bad(c, r.latencyMs, "不是JSON配置")
+            } else {
+                val type = detectType(body)
+                val sites = countSites(body)
+                val channels = if (type == SourceType.LIVE) countChannels(body) else 0
+                val valid = sites > 0 || channels > 0
+                ValidatedSource(
+                    url = c.url, name = c.name, type = type, valid = valid,
+                    latencyMs = r.latencyMs, siteCount = sites, channelCount = channels,
+                    failReason = if (valid) "" else "JSON里没有站点",
+                    fromSeed = c.fromSeed, checkedAt = System.currentTimeMillis()
+                ).let { it.copy(score = SourceScorer.score(it)) }
+            }
         }
-
-        val body = resp.body.orEmpty()
-        if (body.isBlank()) {
-            return ValidatedSource(
-                url = candidate.url,
-                name = candidate.name,
-                type = candidate.hintType,
-                valid = false,
-                latencyMs = resp.latencyMs,
-                failReason = "空响应"
-            )
-        }
-
-        val type = detectType(body, candidate.hintType)
-        val siteCount = countSites(body, type)
-        val channelCount = countChannels(body, type)
-        val valid = siteCount > 0 || channelCount > 0
-
-        return ValidatedSource(
-            url = candidate.url,
-            name = candidate.name,
-            type = type,
-            valid = valid,
-            latencyMs = resp.latencyMs,
-            siteCount = siteCount,
-            channelCount = channelCount,
-            score = 0.0,
-            failReason = if (valid) "" else "无可解析站点/频道",
-            fromSeed = candidate.fromSeed,
-            checkedAt = System.currentTimeMillis()
-        )
+    } catch (e: Exception) {
+        bad(c, -1, e.javaClass.simpleName)
     }
 
     /**
-     * 并发校验一批接口
-     * @param concurrency 最大并发数，避免同时开太多连接被限流
-     * @param onEach 每完成一个回调一次（无参）
+     * 批量实测
+     * @param onEach 每完成一个回调一次（无参，避免 lambda 形参与外层变量冲突）
      */
     suspend fun validateAll(
-        candidates: List<CandidateSource>,
-        concurrency: Int = 12,
+        list: List<CandidateSource>,
+        concurrency: Int = 8,
         onEach: () -> Unit = {}
     ): List<ValidatedSource> = coroutineScope {
         val sem = Semaphore(concurrency)
-        candidates.map { candidate ->
+        list.map { c ->
             async {
                 sem.withPermit {
-                    val r = try {
-                        validateOne(candidate)
-                    } catch (e: Exception) {
-                        ValidatedSource(
-                            url = candidate.url,
-                            name = candidate.name,
-                            type = candidate.hintType,
-                            valid = false,
-                            latencyMs = -1,
-                            failReason = e.javaClass.simpleName
-                        )
-                    }
+                    val r = validateOne(c)
                     onEach()
                     r
                 }
@@ -97,69 +64,73 @@ class SourceValidator(
         }.awaitAll()
     }
 
-    /** 识别接口类型：直播源(m3u/频道列表) 或 多仓接口 */
-    private fun detectType(body: String, hint: SourceType): SourceType {
-        val head = body.take(400)
+    private fun bad(c: CandidateSource, latency: Long, reason: String) = ValidatedSource(
+        url = c.url, name = c.name, valid = false, latencyMs = latency,
+        failReason = reason, fromSeed = c.fromSeed, checkedAt = System.currentTimeMillis()
+    )
+
+    private fun looksJson(b: String): Boolean {
+        val t = stripBom(b).trim()
+        return (t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))
+    }
+
+    private fun detectType(body: String): SourceType {
+        val t = body.trim()
         return when {
-            head.contains("#EXTINF") || head.startsWith("#EXTM3U") -> SourceType.LIVE
-            head.contains("[")
-                    && (head.contains("tvg-name") || head.contains("group-title")) -> SourceType.LIVE
-            hint == SourceType.LIVE -> SourceType.LIVE
-            looksLikeJson(body) -> SourceType.MULTI_REPO
-            hint == SourceType.MULTI_REPO -> SourceType.MULTI_REPO
+            t.contains("\"urls\"") && t.contains("\"url\"") && t.contains("\"name\"") ->
+                if (t.contains("\"sites\"")) SourceType.MULTI_REPO else SourceType.MULTI_REPO
+            t.contains("#EXTINF") || t.contains("\"lives\"") -> SourceType.LIVE
+            t.contains("\"sites\"") -> SourceType.MULTI_REPO
             else -> SourceType.UNKNOWN
         }
     }
 
-    /** 统计多仓接口里的站点(仓)数量 */
-    private fun countSites(body: String, type: SourceType): Int {
-        if (type == SourceType.LIVE) return 0
-        val t = body.trim()
-        return when {
-            t.startsWith("{") -> {
-                val keys = listOf("\"sites\"", "\"spider\"", "\"jar\"", "\"feeds\"", "\"lives\"")
-                keys.sumOf { k ->
-                    val i = t.indexOf(k, ignoreCase = true)
-                    if (i < 0) 0 else minOf(braceArrayCount(t, i + k.length), 200)
-                }
-            }
-            t.startsWith("[") -> minOf(braceArrayCount(t, 0), 500)
-            else -> t.lineSequence().count { line ->
-                val s = line.trim()
-                s.isNotEmpty() && !s.startsWith("#") && (s.contains(",") || s.contains("="))
-            }
-        }
+    /** 数 sites[] 的真实条目数；多仓文件本身没有 sites，按 urls[] 条目数算 */
+    fun countSites(body: String): Int {
+        val t = stripBom(body)
+        val sites = arrayCount(t, "\"sites\"")
+        if (sites > 0) return sites
+        return arrayCount(t, "\"urls\"")
     }
 
-    /** 统计直播源里的频道数量 */
-    private fun countChannels(body: String, type: SourceType): Int {
-        if (type == SourceType.MULTI_REPO) return 0
-        return body.lineSequence().count { it.contains("#EXTINF") }
-    }
+    fun countChannels(body: String): Int =
+        body.lineSequence().count { it.contains("#EXTINF") }
 
-    private fun looksLikeJson(body: String): Boolean {
-        val t = body.trim()
-        return (t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))
-    }
-
-    /** 粗略统计某位置之后的数组元素个数，用于避免引入完整 JSON 解析 */
-    private fun braceArrayCount(s: String, from: Int): Int {
+    /**
+     * 数某个 key 对应数组的元素个数。
+     * 用花括号深度判断，遇到同深度的 ',' 计一个元素；深度回到 0 时结束。
+     */
+    private fun arrayCount(s: String, key: String): Int {
+        val ki = s.indexOf(key)
+        if (ki < 0) return 0
+        var i = ki + key.length
+        val n = s.length
+        while (i < n && s[i] != '[' && s[i] != '{') i++
+        if (i >= n) return 0
+        val open = s[i]
+        val close = if (open == '[') ']' else '}'
         var depth = 0
         var count = 0
-        var started = false
-        for (i in from until s.length) {
+        var inStr = false
+        var esc = false
+        while (i < n) {
             val c = s[i]
-            when (c) {
-                '[', '{' -> {
-                    depth++; started = true
-                }
-                ']', '}' -> {
+            when {
+                esc -> esc = false
+                c == '\\' -> if (inStr) esc = true
+                c == '"' -> inStr = !inStr
+                !inStr && c == open -> depth++
+                !inStr && c == close -> {
                     depth--
-                    if (depth <= 0 && started) break
+                    if (depth <= 0) return if (open == '[') count else maxOf(1, count)
                 }
-                ',' -> if (depth == 1 && started) count++
+                !inStr && c == ',' && depth == 1 -> count++
             }
+            i++
         }
-        return if (started) count + 1 else 0
+        return count
     }
+
+    private fun stripBom(s: String): String =
+        if (s.isNotEmpty() && s[0] == '\uFEFF') s.substring(1) else s
 }
