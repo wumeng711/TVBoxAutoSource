@@ -10,7 +10,10 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.tvbox.autosource.core.AutoSearchEngine
 import com.tvbox.autosource.core.SearchProgress
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -20,41 +23,33 @@ object TvSearchEngineHolder {
 
     fun isRunning() = running.value
 
-    suspend fun run(ctx: Context, onlyYear: Boolean, onProgress: (SearchProgress) -> Unit) {
-        if (running.value) return
+    /** 前台调用：返回搜寻结果（可空） */
+    suspend fun run(ctx: Context, onlyYear: Boolean, onProgress: (SearchProgress) -> Unit): String? {
+        if (running.value) return null
         running.value = true
-        try {
-            val job = kotlinx.coroutines.launch(Dispatchers.Default) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        return try {
+            val job = scope.launch {
                 engine.progress.collect { onProgress(it) }
             }
             try {
                 val result = engine.run(onlyCurrentYear = onlyYear, keepTotal = 10)
-                TvConfigStore.save(ctx, "保留 ${result.keptCount} 个有效接口",
-                    engine.buildConfig(result))
+                if (result == null) {
+                    null
+                } else {
+                    val msg = "保留 ${result.keptCount} 个有效接口"
+                    TvConfigStore.save(ctx, msg, engine.buildConfig(result))
+                    msg
+                }
             } finally {
                 job.cancel()
             }
         } catch (t: Throwable) {
             onProgress(SearchProgress(SearchProgress.Stage.ERROR, 0, 0, t.message ?: "搜寻失败"))
+            null
         } finally {
             running.value = false
-        }
-    }
-
-    internal suspend fun runInService(ctx: Context, onlyYear: Boolean) {
-        val nm = NotificationManagerCompat.from(ctx)
-        run(ctx, onlyYear) { p ->
-            val notif = NotificationCompat.Builder(ctx, TvSearchService.CH_ID)
-                .setSmallIcon(android.R.drawable.ic_menu_search)
-                .setContentTitle("盒子源助手")
-                .setContentText(p.message)
-                .setProgress(p.total.coerceAtLeast(0), p.done, p.total <= 0)
-                .setOngoing(true)
-                .build()
-            try {
-                nm.notify(TvSearchService.NOTIF_ID, notif)
-            } catch (_: SecurityException) {
-            }
+            scope.cancel()
         }
     }
 }
@@ -92,8 +87,11 @@ class TvSearchService : LifecycleService() {
         super.onStartCommand(intent, flags, startId)
         val onlyYear = intent?.getBooleanExtra(EXTRA_ONLY_YEAR, true) ?: true
         lifecycleScope.launch(Dispatchers.Default) {
-            TvSearchEngineHolder.runInService(this@TvSearchService, onlyYear)
-            stopSelf()
+            try {
+                TvSearchEngineHolder.run(this@TvSearchService, onlyYear) { /* 后台仅通知，不更新界面 */ }
+            } finally {
+                stopSelf()
+            }
         }
         return START_NOT_STICKY
     }
