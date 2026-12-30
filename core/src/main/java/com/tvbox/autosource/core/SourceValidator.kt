@@ -2,7 +2,7 @@ package com.tvbox.autosource.core
 
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import coroutineScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.*
