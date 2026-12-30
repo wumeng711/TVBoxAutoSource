@@ -62,7 +62,7 @@ class TvMainActivity : androidx.fragment.app.FragmentActivity() {
             val statusAction = findActionById(ACTION_STATUS)
             fun setStatus(text: String) {
                 statusAction.description = text
-                val pos = guidedActions.indexOf(statusAction)
+                val pos = findActionPositionById(ACTION_STATUS)
                 if (pos >= 0) notifyActionChanged(pos)
             }
             CoroutineScope(Dispatchers.Main).launch {
