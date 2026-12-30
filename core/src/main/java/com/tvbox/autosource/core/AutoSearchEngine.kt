@@ -66,10 +66,10 @@ class AutoSearchEngine(
             // 2. 校验
             _progress.value = SearchProgress(SearchProgress.Stage.VALIDATING, 0, filtered.size, "校验中…")
             var done = 0
-            val validated = validator.validateAll(filtered) { _, total2 ->
+            val validated = validator.validateAll(filtered) {
                 done++
                 _progress.value = SearchProgress(
-                    SearchProgress.Stage.VALIDATING, done, total2, "校验 $done/$total2")
+                    SearchProgress.Stage.VALIDATING, done, filtered.size, "校验 $done/${filtered.size}")
             }
             val valid = validated.filter { it.valid }
             // 3. 打分
