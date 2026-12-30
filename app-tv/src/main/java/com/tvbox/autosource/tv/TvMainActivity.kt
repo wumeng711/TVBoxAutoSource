@@ -63,13 +63,13 @@ class TvMainActivity : androidx.fragment.app.FragmentActivity() {
             CoroutineScope(Dispatchers.Main).launch {
                 statusAction?.description = "搜寻中…"
                 notifyActionChanged(statusAction)
-                val result = TvSearchEngineHolder.run(ctx, onlyYear) { p ->
+                val msg = TvSearchEngineHolder.run(ctx, onlyYear) { p ->
                     CoroutineScope(Dispatchers.Main).launch {
                         statusAction?.description = "${p.stage}: ${p.message}"
                         notifyActionChanged(statusAction)
                     }
                 }
-                statusAction?.description = if (result == null) "搜寻失败" else "保留 ${result.keptCount} 个有效接口"
+                statusAction?.description = msg ?: "搜寻失败"
                 notifyActionChanged(statusAction)
                 Toast.makeText(ctx, statusAction?.description, Toast.LENGTH_LONG).show()
             }
