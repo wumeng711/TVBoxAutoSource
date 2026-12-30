@@ -1,5 +1,10 @@
 package com.tvbox.autosource.core
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.*
 
 /**
@@ -43,19 +48,21 @@ class SourceValidator(private val http: HttpFetcher) {
     suspend fun validateAll(
         candidates: List<CandidateSource>,
         concurrency: Int = 12,
-        onEach: (ValidatedSource) -> Unit = {}
+        onEach: (Int, Int) -> Unit = { _, _ -> }
     ): List<ValidatedSource> =
-        kotlinx.coroutines.coroutineScope {
-            val sem = kotlinx.coroutines.sync.Semaphore(concurrency)
+        coroutineScope {
+            val sem = Semaphore(concurrency)
+            val total = candidates.size
+            val counter = java.util.concurrent.atomic.AtomicInteger(0)
             candidates.map { c ->
-                kotlinx.coroutines.async {
+                async {
                     sem.withPermit {
                         val r = runCatching { validate(c) }
                             .getOrElse { ex ->
                                 ValidatedSource(c.url, c.name, c.hintType, false,
                                     failReason = "异常:${ex.message}")
                             }
-                        onEach(r)
+                        onEach(counter.incrementAndGet(), total)
                         r
                     }
                 }

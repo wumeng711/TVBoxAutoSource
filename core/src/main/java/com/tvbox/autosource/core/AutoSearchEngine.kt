@@ -94,8 +94,6 @@ class AutoSearchEngine(
         }
     }
 
-    val progress = _progress
-
     /** 生成 TVBox 兼容配置文本（run 完成后调用） */
     fun buildConfig(result: AutoConfigResult): String = buildTvBoxConfig(result)
 
